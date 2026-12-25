@@ -516,6 +516,128 @@ const std::vector<FactoryPreset>& getFactoryPresets()
         presets.push_back (std::move (p));
     }
 
+    // Bass guitar, drum-and-bass, and acid/arpeggiated bass macros
+    {
+        FactoryPreset p { "Bass Guitar Grit Swell", "Bass", {} };
+        p.values.push_back ({ ParameterIds::macro, 0.12f });
+        p.values.push_back ({ ParameterIds::routing, 1.0f });
+        p.values.push_back ({ ParameterIds::limiterOn, 1.0f });
+        setBank (p, 0, Distortion, 0.08f, 0.52f, false, true, 4);
+        setBank (p, 1, Flanger, 0.04f, 0.34f, false, true, 2);
+        setBank (p, 2, LPFilter, 0.00f, 0.36f, false, true, 4);
+        setBank (p, 3, BandPass, 0.10f, 0.40f, false, true, 4);
+        setBank (p, 4, TapeLoFi, 0.00f, 0.26f, false, true, 4);
+        p.values.push_back ({ "eq63", 2.6f });
+        p.values.push_back ({ "eq160", 1.4f });
+        p.values.push_back ({ "eq6k3", -1.2f });
+        finishBanks (p, 5);
+        presets.push_back (std::move (p));
+    }
+    {
+        FactoryPreset p { "Bass Guitar Dub Sub", "Bass", {} };
+        p.values.push_back ({ ParameterIds::macro, 0.18f });
+        p.values.push_back ({ ParameterIds::routing, 1.0f });
+        p.values.push_back ({ ParameterIds::limiterOn, 1.0f });
+        setBank (p, 0, LPFilter, 0.10f, 0.86f, false, true, 4);
+        setBank (p, 1, DubDelay, 0.08f, 0.70f, false, true, 5);
+        setBank (p, 2, Distortion, 0.04f, 0.30f, false, true, 4);
+        setBank (p, 3, TapeLoFi, 0.00f, 0.34f, false, true, 4);
+        setBank (p, 4, HPFilter, 0.00f, 0.18f, false, true, 4);
+        p.values.push_back ({ "eq63", 3.2f });
+        p.values.push_back ({ "eq160", 2.0f });
+        p.values.push_back ({ "eq6k3", -1.8f });
+        p.values.push_back ({ "eq12k", -2.6f });
+        finishBanks (p, 5);
+        presets.push_back (std::move (p));
+    }
+    {
+        FactoryPreset p { "DnB Reese Morph", "Bass", {} };
+        p.values.push_back ({ ParameterIds::macro, 0.20f });
+        p.values.push_back ({ ParameterIds::limiterOn, 1.0f });
+        setBank (p, 0, Flanger, 0.12f, 0.58f, false, true, 1);
+        setBank (p, 1, Phaser, 0.08f, 0.68f, false, true, 3);
+        setBank (p, 2, BandPass, 0.16f, 0.58f, false, true, 4);
+        setBank (p, 3, LPFilter, 0.08f, 0.70f, false, true, 4);
+        setBank (p, 4, Distortion, 0.10f, 0.56f, false, true, 4);
+        setBank (p, 5, StereoWidener, 0.42f, 0.86f, false, true, 4);
+        p.values.push_back ({ "eq63", 1.8f });
+        p.values.push_back ({ "eq400", 1.6f });
+        p.values.push_back ({ "eq12k", -1.0f });
+        finishBanks (p, 6);
+        presets.push_back (std::move (p));
+    }
+    {
+        FactoryPreset p { "DnB Neuro Filter Rip", "Bass", {} };
+        p.values.push_back ({ ParameterIds::macro, 0.15f });
+        p.values.push_back ({ ParameterIds::limiterOn, 1.0f });
+        p.values.push_back ({ ParameterIds::limiterCeiling, -1.4f });
+        setBank (p, 0, Distortion, 0.22f, 0.92f, false, true, 4);
+        setBank (p, 1, FreqShifter, 0.00f, 0.52f, false, true, 4);
+        setBank (p, 2, Phaser, 0.10f, 0.74f, false, true, 4);
+        setBank (p, 3, LPFilter, 0.06f, 0.88f, false, true, 4);
+        setBank (p, 4, HPFilter, 0.58f, 0.04f, true, true, 4);
+        p.values.push_back ({ "eq63", 2.2f });
+        p.values.push_back ({ "eq1k", 1.4f });
+        finishBanks (p, 5);
+        presets.push_back (std::move (p));
+    }
+    {
+        FactoryPreset p { "DnB Tempo Wobble", "Bass", {} };
+        p.values.push_back ({ ParameterIds::macro, 0.25f });
+        p.values.push_back ({ ParameterIds::limiterOn, 1.0f });
+        setBank (p, 0, Tremolo, 0.18f, 0.82f, false, true, 4);
+        setBank (p, 1, LPFilter, 0.10f, 0.78f, false, true, 4);
+        setBank (p, 2, Distortion, 0.08f, 0.50f, false, true, 4);
+        setBank (p, 3, Bitcrush, 0.00f, 0.40f, false, true, 4);
+        setBank (p, 4, HPFilter, 0.00f, 0.16f, false, true, 4);
+        p.values.push_back ({ "eq63", 2.4f });
+        p.values.push_back ({ "eq160", 1.2f });
+        finishBanks (p, 5);
+        presets.push_back (std::move (p));
+    }
+    {
+        FactoryPreset p { "Acid Squelch Arp", "Bass", {} };
+        p.values.push_back ({ ParameterIds::macro, 0.0f });
+        p.values.push_back ({ ParameterIds::limiterOn, 1.0f });
+        setBank (p, 0, LPFilter, 0.06f, 0.78f, true, true, 4);
+        setBank (p, 1, Distortion, 0.12f, 0.62f, false, true, 4);
+        setBank (p, 2, RegularDelay, 0.00f, 0.40f, false, true, 7);
+        setBank (p, 3, BandPass, 0.18f, 0.52f, false, true, 4);
+        p.values.push_back ({ "eq160", 1.2f });
+        p.values.push_back ({ "eq1k", 2.2f });
+        finishBanks (p, 4);
+        presets.push_back (std::move (p));
+    }
+    {
+        FactoryPreset p { "Acid Phase Runner", "Bass", {} };
+        p.values.push_back ({ ParameterIds::macro, 0.10f });
+        p.values.push_back ({ ParameterIds::limiterOn, 1.0f });
+        setBank (p, 0, Phaser, 0.10f, 0.84f, false, true, 7);
+        setBank (p, 1, BandPass, 0.20f, 0.66f, false, true, 4);
+        setBank (p, 2, LPFilter, 0.12f, 0.68f, false, true, 4);
+        setBank (p, 3, GrainDelay, 0.00f, 0.30f, false, true, 6);
+        setBank (p, 4, DubDelay, 0.00f, 0.36f, false, true, 5);
+        setBank (p, 5, Distortion, 0.08f, 0.46f, false, true, 4);
+        p.values.push_back ({ "eq400", 1.4f });
+        p.values.push_back ({ "eq2k5", 1.2f });
+        finishBanks (p, 6);
+        presets.push_back (std::move (p));
+    }
+    {
+        FactoryPreset p { "Acid Sub Transition", "Bass", {} };
+        p.values.push_back ({ ParameterIds::macro, 0.0f });
+        p.values.push_back ({ ParameterIds::limiterOn, 1.0f });
+        setBank (p, 0, HPFilter, 0.00f, 0.80f, false, true, 4);
+        setBank (p, 1, LPFilter, 0.08f, 0.72f, true, true, 4);
+        setBank (p, 2, DubDelay, 0.06f, 0.74f, false, true, 5);
+        setBank (p, 3, Reverb, 0.04f, 0.68f, false, true, 4);
+        setBank (p, 4, Distortion, 0.04f, 0.38f, false, true, 4);
+        p.values.push_back ({ "eq63", 2.0f });
+        p.values.push_back ({ "eq12k", 1.4f });
+        finishBanks (p, 5);
+        presets.push_back (std::move (p));
+    }
+
     built = true;
     return presets;
 }

@@ -157,12 +157,88 @@ int main (int argc, char* argv[])
     expect (bufferFinite (limBuf), "limiter finite");
     expect (peak <= ceiling + 0.02f, "limiter ceiling enforcement");
 
-    expect (proc.getNumFactoryPresets() >= 24, "expanded factory preset bank");
+    static constexpr const char* kOriginalFactoryNames[] {
+        "Init", "DJ Washout", "Dub Space Throw", "Industrial Crush", "Lo-Fi Tape Melt",
+        "Riser To Drop", "Stereo Collapse & Bloom", "Glitch Breakdown", "Sci-Fi Frequency Warp",
+        "Shimmer Cathedral", "Acid Filter Sweep", "Parallel Chaos",
+        "Glass Nave", "Halo Drift", "Wide Chapel Air", "Octave Mist", "Falling Halo",
+        "Resonant Morph", "Bandpass Chase", "Filter Crossfade", "Phaser Drive Rise", "Notch To Open",
+        "Tape Echo Lane", "Dotted Dub Ride", "Grain Pocket", "Night Bus Delay", "Filter Dub Chop",
+        "Drum Build Washout", "Drum Crush Drop",
+        "Guitar Shoegaze Bloom", "Guitar Fuzz Phase Swell",
+        "Synth Pad Cathedral", "Synth Riser Morph",
+        "Mono Ladder Sweep", "Mono Acid Morph",
+        "Vocal Radio to Hall", "Vocal Dub Throw", "Vocal Angelic Halo"
+    };
+    static constexpr const char* kBassFactoryNames[] {
+        "Bass Guitar Grit Swell", "Bass Guitar Dub Sub",
+        "DnB Reese Morph", "DnB Neuro Filter Rip", "DnB Tempo Wobble",
+        "Acid Squelch Arp", "Acid Phase Runner", "Acid Sub Transition"
+    };
+    constexpr int kOriginalFactoryCount = 38;
+    constexpr int kBassFactoryCount = 8;
+
+    expect (proc.getNumFactoryPresets() == kOriginalFactoryCount + kBassFactoryCount, "factory bank is original 38 plus 8 Bass presets");
     expect (juce::String (bfk::getFactoryPresets().front().name) == "Init", "original Init preset kept");
     expect (juce::String (bfk::getFactoryPresets()[11].name) == "Parallel Chaos", "original 12 presets kept");
+    expect (static_cast<int> (bfk::getFactoryPresets().size()) == proc.getNumFactoryPresets(), "processor factory count matches bank");
+
+    bool originalsIntact = static_cast<int> (bfk::getFactoryPresets().size()) >= kOriginalFactoryCount;
+    for (int i = 0; i < kOriginalFactoryCount && originalsIntact; ++i)
+        originalsIntact = juce::String (bfk::getFactoryPresets()[static_cast<size_t> (i)].name) == kOriginalFactoryNames[i];
+    expect (originalsIntact, "all 38 original factory presets kept in order");
+    bool originalCategoriesIntact = true;
+    for (int i = 0; i < kOriginalFactoryCount; ++i)
+        originalCategoriesIntact = originalCategoriesIntact
+            && juce::String (bfk::getFactoryPresets()[static_cast<size_t> (i)].category) != "Bass";
+    expect (originalCategoriesIntact, "original factory presets stay outside the Bass category");
+
+    int bassCount = 0;
+    bool bassNamesMatch = true;
     for (int i = 0; i < proc.getNumFactoryPresets(); ++i)
     {
+        const auto& preset = bfk::getFactoryPresets()[static_cast<size_t> (i)];
+        if (juce::String (preset.category) == "Bass")
+        {
+            if (bassCount >= kBassFactoryCount
+                || juce::String (preset.name) != kBassFactoryNames[bassCount])
+                bassNamesMatch = false;
+            ++bassCount;
+        }
+    }
+    expect (bassCount == kBassFactoryCount, "Bass category contains 8 factory presets");
+    expect (bassNamesMatch, "Bass preset names match the factory bank");
+
+    for (int i = 0; i < proc.getNumFactoryPresets(); ++i)
+    {
+        proc.setCurrentProgram (i);
+        expect (proc.getCurrentProgram() == i, juce::String ("factory preset index: ") + juce::String (i));
+        expect (proc.getProgramName (i) == juce::String (bfk::getFactoryPresets()[static_cast<size_t> (i)].name),
+                juce::String ("factory preset name at index ") + juce::String (i));
+        expect (proc.getCurrentPresetName() == proc.getProgramName (i),
+                juce::String ("loaded factory preset name: ") + proc.getProgramName (i));
+
+        std::vector<float> loaded;
+        for (auto* param : proc.getParameters())
+            if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (param))
+                loaded.push_back (rp->getValue());
+
+        proc.loadFactoryPreset ((i + 1) % proc.getNumFactoryPresets());
         proc.loadFactoryPreset (i);
+
+        bool roundTrip = true;
+        int idx = 0;
+        for (auto* param : proc.getParameters())
+        {
+            if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (param))
+            {
+                if (std::abs (rp->getValue() - loaded[static_cast<size_t> (idx)]) > 1.0e-4f)
+                    roundTrip = false;
+                ++idx;
+            }
+        }
+        expect (roundTrip, juce::String ("factory preset round-trip: ") + proc.getProgramName (i));
+
         bool finite = true;
         for (float macro : { 0.0f, 0.5f, 1.0f })
         {
