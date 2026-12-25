@@ -1,0 +1,16 @@
+build/
+build-*/
+cmake-build-*/
+.cache/
+.ccache/
+CMakeUserPresets.json
+compile_commands.json
+*.user
+*.suo
+.DS_Store
+.idea/
+.vscode/
+*.zip
+bfk-3000-ui.png
+pluginval.app/
+pluginval
