@@ -175,11 +175,11 @@ void BFKAudioProcessorEditor::resized()
     eqPanel.setBounds (right.removeFromTop (210));
     right.removeFromTop (8);
     auto outRow = right.removeFromTop (right.getHeight() - 8);
-    auto outMeterArea = outRow.removeFromLeft (78);
+    auto outMeterArea = outRow.removeFromRight (78);
     outputMeter.setBounds (outMeterArea.removeFromTop (outMeterArea.getHeight() - 86));
     outputTrimLabel.setBounds (outMeterArea.removeFromTop (16));
     outputTrim.setBounds (outMeterArea);
-    outRow.removeFromLeft (8);
+    outRow.removeFromRight (8);
     limiterPanel.setBounds (outRow);
 
     auto knobArea = r.removeFromRight (250);

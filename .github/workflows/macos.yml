@@ -56,8 +56,27 @@ jobs:
 
       - name: pluginval AU
         run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          rm -rf ~/Library/Audio/Plug-Ins/Components/BFK-3000.component
+          cp -R build/BFK3000_artefacts/Release/AU/BFK-3000.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          registered=0
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if auval -a | grep -i BFK; then
+              registered=1
+              break
+            fi
+            pluginkit -m -i com.relyea.bfk3000 || true
+            sleep 1
+            killall -9 AudioComponentRegistrar || true
+          done
+          if [[ "$registered" -ne 1 ]]; then
+            echo "ERROR: BFK-3000 AU was not registered after install."
+            auval -a || true
+            exit 1
+          fi
           ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process \
-            "build/BFK3000_artefacts/Release/AU/BFK-3000.component"
+            "$HOME/Library/Audio/Plug-Ins/Components/BFK-3000.component"
 
       - name: Sign and notarize
         env:
