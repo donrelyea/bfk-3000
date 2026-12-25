@@ -18,29 +18,25 @@ BFKAudioProcessorEditor::BFKAudioProcessorEditor (BFKAudioProcessor& p)
     vendor.setColour (juce::Label::textColourId, BFKLookAndFeel::muted());
     addAndMakeVisible (vendor);
 
-    for (int i = 0; i < processor.getNumPrograms(); ++i)
-        presetBox.addItem (processor.getProgramName (i), i + 1);
+    rebuildPresetMenu();
     presetBox.onChange = [this]
     {
-        const int idx = presetBox.getSelectedItemIndex();
-        if (idx >= 0)
-            processor.loadFactoryPreset (idx);
+        const int id = presetBox.getSelectedId();
+        if (id >= 1 && id < 1000)
+            processor.setCurrentProgram (id - 1);
+        else if (id >= 1000)
+            processor.setCurrentProgram (processor.getNumFactoryPresets() + (id - 1000));
+        refreshPresetBox();
     };
     addAndMakeVisible (presetBox);
     addAndMakeVisible (prevPreset);
     addAndMakeVisible (nextPreset);
-    prevPreset.onClick = [this]
-    {
-        const int n = processor.getNumPrograms();
-        processor.loadFactoryPreset ((processor.getCurrentProgram() + n - 1) % n);
-        refreshPresetBox();
-    };
-    nextPreset.onClick = [this]
-    {
-        const int n = processor.getNumPrograms();
-        processor.loadFactoryPreset ((processor.getCurrentProgram() + 1) % n);
-        refreshPresetBox();
-    };
+    addAndMakeVisible (savePreset);
+    addAndMakeVisible (loadPreset);
+    prevPreset.onClick = [this] { stepPreset (-1); };
+    nextPreset.onClick = [this] { stepPreset (1); };
+    savePreset.onClick = [this] { savePresetClicked(); };
+    loadPreset.onClick = [this] { loadPresetClicked(); };
 
     seriesButton.setClickingTogglesState (true);
     parallelButton.setClickingTogglesState (true);
@@ -112,9 +108,102 @@ BFKAudioProcessorEditor::~BFKAudioProcessorEditor()
     }
 }
 
+void BFKAudioProcessorEditor::rebuildPresetMenu()
+{
+    presetBox.clear (juce::dontSendNotification);
+    const auto& factory = bfk::getFactoryPresets();
+    juce::String lastCategory;
+    for (int i = 0; i < static_cast<int> (factory.size()); ++i)
+    {
+        const juce::String category (factory[static_cast<size_t> (i)].category);
+        if (category != lastCategory)
+        {
+            presetBox.addSectionHeading (category == "Factory" ? "Factory Presets" : category);
+            lastCategory = category;
+        }
+        presetBox.addItem (factory[static_cast<size_t> (i)].name, i + 1);
+    }
+
+    processor.refreshUserPresets();
+    presetBox.addSectionHeading ("User Presets");
+    const auto& users = processor.getUserPresets();
+    for (int i = 0; i < static_cast<int> (users.size()); ++i)
+        presetBox.addItem (users[static_cast<size_t> (i)].name, 1000 + i);
+}
+
+void BFKAudioProcessorEditor::stepPreset (int delta)
+{
+    const int n = processor.getNumPrograms();
+    if (n <= 0)
+        return;
+    int current = processor.getCurrentProgram();
+    if (current < 0)
+        current = 0;
+    processor.setCurrentProgram ((current + delta + n) % n);
+    rebuildPresetMenu();
+    refreshPresetBox();
+}
+
+void BFKAudioProcessorEditor::savePresetClicked()
+{
+    auto dir = bfk::getUserPresetDirectory();
+    dir.createDirectory();
+    fileChooser = std::make_shared<juce::FileChooser> (
+        "Save BFK-3000 Preset",
+        dir.getChildFile ("Untitled.bfkpreset"),
+        "*.bfkpreset");
+
+    constexpr auto browserFlags = juce::FileBrowserComponent::saveMode
+                                | juce::FileBrowserComponent::canSelectFiles
+                                | juce::FileBrowserComponent::warnAboutOverwriting;
+
+    fileChooser->launchAsync (browserFlags, [this] (const juce::FileChooser& chooser)
+    {
+        auto file = chooser.getResult();
+        if (file == juce::File())
+            return;
+        if (processor.saveUserPreset (file))
+        {
+            rebuildPresetMenu();
+            refreshPresetBox();
+        }
+    });
+}
+
+void BFKAudioProcessorEditor::loadPresetClicked()
+{
+    auto dir = bfk::getUserPresetDirectory();
+    dir.createDirectory();
+    fileChooser = std::make_shared<juce::FileChooser> (
+        "Load BFK-3000 Preset",
+        dir,
+        "*.bfkpreset");
+
+    constexpr auto browserFlags = juce::FileBrowserComponent::openMode
+                                | juce::FileBrowserComponent::canSelectFiles;
+
+    fileChooser->launchAsync (browserFlags, [this] (const juce::FileChooser& chooser)
+    {
+        auto file = chooser.getResult();
+        if (file == juce::File())
+            return;
+        if (processor.loadUserPreset (file))
+        {
+            rebuildPresetMenu();
+            refreshPresetBox();
+        }
+    });
+}
+
 void BFKAudioProcessorEditor::refreshPresetBox()
 {
-    presetBox.setSelectedItemIndex (processor.getCurrentProgram(), juce::dontSendNotification);
+    const int program = processor.getCurrentProgram();
+    if (program >= 0 && program < processor.getNumFactoryPresets())
+        presetBox.setSelectedId (program + 1, juce::dontSendNotification);
+    else if (program >= processor.getNumFactoryPresets())
+        presetBox.setSelectedId (1000 + (program - processor.getNumFactoryPresets()), juce::dontSendNotification);
+    else
+        presetBox.setText (processor.getCurrentPresetName(), juce::dontSendNotification);
     const int routing = static_cast<int> (processor.apvts.getRawParameterValue (bfk::ParameterIds::routing)->load());
     seriesButton.setToggleState (routing == 0, juce::dontSendNotification);
     parallelButton.setToggleState (routing == 1, juce::dontSendNotification);
@@ -155,12 +244,14 @@ void BFKAudioProcessorEditor::resized()
 {
     auto r = getLocalBounds();
     auto top = r.removeFromTop (56).reduced (12, 10);
-    brand.setBounds (top.removeFromLeft (148));
-    vendor.setBounds (top.removeFromLeft (72));
-    prevPreset.setBounds (top.removeFromLeft (28));
-    presetBox.setBounds (top.removeFromLeft (200).reduced (4, 2));
-    nextPreset.setBounds (top.removeFromLeft (28));
-    top.removeFromLeft (10);
+    brand.setBounds (top.removeFromLeft (132));
+    vendor.setBounds (top.removeFromLeft (64));
+    prevPreset.setBounds (top.removeFromLeft (26));
+    presetBox.setBounds (top.removeFromLeft (188).reduced (3, 2));
+    nextPreset.setBounds (top.removeFromLeft (26));
+    savePreset.setBounds (top.removeFromLeft (50).reduced (2, 1));
+    loadPreset.setBounds (top.removeFromLeft (50).reduced (2, 1));
+    top.removeFromLeft (8);
     seriesButton.setBounds (top.removeFromLeft (82).reduced (2));
     parallelButton.setBounds (top.removeFromLeft (96).reduced (2));
     bpmLabel.setBounds (top.removeFromRight (120));

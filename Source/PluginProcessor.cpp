@@ -8,6 +8,7 @@ BFKAudioProcessor::BFKAudioProcessor()
       apvts (*this, nullptr, "BFK3000", bfk::createParameterLayout())
 {
     cacheParameterPointers();
+    refreshUserPresets();
 }
 
 void BFKAudioProcessor::cacheParameterPointers()
@@ -120,14 +121,32 @@ juce::AudioProcessorEditor* BFKAudioProcessor::createEditor()
     return new BFKAudioProcessorEditor (*this);
 }
 
-int BFKAudioProcessor::getNumPrograms()
+int BFKAudioProcessor::getNumFactoryPresets() const
 {
     return static_cast<int> (bfk::getFactoryPresets().size());
 }
 
+void BFKAudioProcessor::refreshUserPresets()
+{
+    userPresets = bfk::scanUserPresets();
+}
+
+int BFKAudioProcessor::getNumPrograms()
+{
+    return getNumFactoryPresets() + static_cast<int> (userPresets.size());
+}
+
 void BFKAudioProcessor::setCurrentProgram (int index)
 {
-    loadFactoryPreset (index);
+    if (index < getNumFactoryPresets())
+    {
+        loadFactoryPreset (index);
+        return;
+    }
+
+    const int userIndex = index - getNumFactoryPresets();
+    if (juce::isPositiveAndBelow (userIndex, static_cast<int> (userPresets.size())))
+        loadUserPreset (userPresets[static_cast<size_t> (userIndex)].file);
 }
 
 const juce::String BFKAudioProcessor::getProgramName (int index)
@@ -135,15 +154,70 @@ const juce::String BFKAudioProcessor::getProgramName (int index)
     const auto& presets = bfk::getFactoryPresets();
     if (juce::isPositiveAndBelow (index, static_cast<int> (presets.size())))
         return presets[static_cast<size_t> (index)].name;
+
+    const int userIndex = index - static_cast<int> (presets.size());
+    if (juce::isPositiveAndBelow (userIndex, static_cast<int> (userPresets.size())))
+        return userPresets[static_cast<size_t> (userIndex)].name;
     return {};
 }
 
 void BFKAudioProcessor::loadFactoryPreset (int index)
 {
-    if (! juce::isPositiveAndBelow (index, getNumPrograms()))
+    if (! juce::isPositiveAndBelow (index, getNumFactoryPresets()))
         return;
     currentProgram = index;
+    currentPresetName = bfk::getFactoryPresets()[static_cast<size_t> (index)].name;
     bfk::applyFactoryPreset (apvts, index);
+}
+
+bool BFKAudioProcessor::saveUserPreset (const juce::File& file)
+{
+    auto target = file;
+    if (! target.hasFileExtension (".bfkpreset"))
+        target = target.withFileExtension (".bfkpreset");
+
+    const auto name = target.getFileNameWithoutExtension();
+    if (! bfk::saveUserPresetFile (apvts, target, name))
+        return false;
+
+    refreshUserPresets();
+    for (int i = 0; i < static_cast<int> (userPresets.size()); ++i)
+    {
+        if (userPresets[static_cast<size_t> (i)].file == target)
+        {
+            currentProgram = getNumFactoryPresets() + i;
+            currentPresetName = name;
+            break;
+        }
+    }
+    if (currentPresetName.isEmpty())
+        currentPresetName = name;
+    return true;
+}
+
+bool BFKAudioProcessor::loadUserPreset (const juce::File& file)
+{
+    if (! bfk::loadUserPresetFile (apvts, file))
+        return false;
+
+    refreshUserPresets();
+    currentPresetName = file.getFileNameWithoutExtension();
+    currentProgram = -1;
+    for (int i = 0; i < static_cast<int> (userPresets.size()); ++i)
+    {
+        if (userPresets[static_cast<size_t> (i)].file == file
+            || userPresets[static_cast<size_t> (i)].name == currentPresetName)
+        {
+            currentProgram = getNumFactoryPresets() + i;
+            break;
+        }
+    }
+    return true;
+}
+
+juce::String BFKAudioProcessor::getCurrentPresetName() const
+{
+    return currentPresetName;
 }
 
 void BFKAudioProcessor::getStateInformation (juce::MemoryBlock& destData)

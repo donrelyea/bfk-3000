@@ -157,14 +157,65 @@ int main (int argc, char* argv[])
     expect (bufferFinite (limBuf), "limiter finite");
     expect (peak <= ceiling + 0.02f, "limiter ceiling enforcement");
 
-    expect (proc.getNumPrograms() == 12, "12 factory presets");
-    for (int i = 0; i < proc.getNumPrograms(); ++i)
+    expect (proc.getNumFactoryPresets() >= 24, "expanded factory preset bank");
+    expect (juce::String (bfk::getFactoryPresets().front().name) == "Init", "original Init preset kept");
+    expect (juce::String (bfk::getFactoryPresets()[11].name) == "Parallel Chaos", "original 12 presets kept");
+    for (int i = 0; i < proc.getNumFactoryPresets(); ++i)
     {
         proc.loadFactoryPreset (i);
-        juce::AudioBuffer<float> buf (2, 256);
-        fillSine (buf, 48000.0, 196.0f, 0.3f);
-        proc.processBlock (buf, midi);
-        expect (bufferFinite (buf), juce::String ("preset loads: ") + proc.getProgramName (i));
+        bool finite = true;
+        for (float macro : { 0.0f, 0.5f, 1.0f })
+        {
+            setParam (proc, bfk::ParameterIds::macro, macro);
+            juce::AudioBuffer<float> buf (2, 256);
+            fillSine (buf, 48000.0, 196.0f, 0.3f);
+            proc.processBlock (buf, midi);
+            finite = finite && bufferFinite (buf);
+        }
+        expect (finite, juce::String ("preset loads: ") + proc.getProgramName (i));
+    }
+
+    {
+        auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                           .getChildFile ("bfk-3000-preset-test");
+        tempDir.deleteRecursively();
+        tempDir.createDirectory();
+        bfk::setUserPresetDirectoryOverride (tempDir);
+
+        proc.loadFactoryPreset (9); // Shimmer Cathedral
+        setParam (proc, bfk::ParameterIds::macro, 0.77f);
+        setParam (proc, bfk::ParameterIds::inputTrim, 3.5f);
+        setParam (proc, bfk::bankParamId (0, "Min"), 0.22f);
+        setParam (proc, bfk::bankParamId (1, "Invert"), 1.0f);
+
+        std::vector<float> saved;
+        for (auto* param : proc.getParameters())
+            if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (param))
+                saved.push_back (rp->getValue());
+
+        auto presetFile = tempDir.getChildFile ("RoundTrip.bfkpreset");
+        expect (proc.saveUserPreset (presetFile), "user preset saved");
+        expect (presetFile.existsAsFile(), "user preset file exists");
+
+        proc.loadFactoryPreset (0);
+        expect (proc.loadUserPreset (presetFile), "user preset loaded");
+
+        bool match = true;
+        int idx = 0;
+        for (auto* param : proc.getParameters())
+        {
+            if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (param))
+            {
+                if (std::abs (rp->getValue() - saved[static_cast<size_t> (idx)]) > 1.0e-4f)
+                    match = false;
+                ++idx;
+            }
+        }
+        expect (match, "user preset round-trip restores every parameter");
+        expect (proc.getUserPresets().size() == 1, "saved user preset appears in scan");
+
+        bfk::setUserPresetDirectoryOverride ({});
+        tempDir.deleteRecursively();
     }
 
     juce::MemoryBlock state;

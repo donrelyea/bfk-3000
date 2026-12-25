@@ -15,6 +15,7 @@ struct PresetValue
 struct FactoryPreset
 {
     const char* name;
+    const char* category;
     std::vector<PresetValue> values;
 };
 

@@ -2,6 +2,7 @@
 
 #include "Parameters.h"
 #include "Presets.h"
+#include "UserPresets.h"
 #include "dsp/Engine.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <atomic>
@@ -43,6 +44,12 @@ public:
     int getCurrentProgramIndex() const noexcept { return currentProgram; }
 
     void loadFactoryPreset (int index);
+    void refreshUserPresets();
+    int getNumFactoryPresets() const;
+    bool saveUserPreset (const juce::File& file);
+    bool loadUserPreset (const juce::File& file);
+    juce::String getCurrentPresetName() const;
+    const std::vector<bfk::UserPresetInfo>& getUserPresets() const noexcept { return userPresets; }
 
 private:
     struct BankParamPtrs
@@ -72,6 +79,8 @@ private:
 
     std::atomic<float> hostBpm { bfk::kDefaultBpm };
     int currentProgram = 0;
+    juce::String currentPresetName { "Init" };
+    std::vector<bfk::UserPresetInfo> userPresets;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BFKAudioProcessor)
 };

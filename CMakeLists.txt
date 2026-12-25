@@ -34,6 +34,7 @@ FetchContent_MakeAvailable(JUCE)
 set(BFK_SOURCES
     Source/Parameters.cpp
     Source/Presets.cpp
+    Source/UserPresets.cpp
     Source/dsp/Effects.cpp
     Source/dsp/Engine.cpp
     Source/PluginProcessor.cpp
