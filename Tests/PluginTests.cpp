@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <tuple>
 
 namespace
 {
@@ -40,6 +41,42 @@ void fillSine (juce::AudioBuffer<float>& b, double sr, float hz, float amp)
         for (int c = 0; c < b.getNumChannels(); ++c)
             b.setSample (c, i, s * (c == 0 ? 1.0f : 0.85f));
     }
+}
+
+void fillIndependentStereo (juce::AudioBuffer<float>& b, double sr, int startSample)
+{
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const float t = static_cast<float> (startSample + i) / static_cast<float> (sr);
+        b.setSample (0, i, 0.37f * std::sin (2.0f * juce::MathConstants<float>::pi * 220.0f * t));
+        if (b.getNumChannels() > 1)
+            b.setSample (1, i, 0.29f * std::sin (2.0f * juce::MathConstants<float>::pi * 330.0f * t + 0.7f));
+    }
+}
+
+float maxAdjacentJump (const juce::AudioBuffer<float>& b)
+{
+    float jump = 0.0f;
+    for (int c = 0; c < b.getNumChannels(); ++c)
+        for (int i = 1; i < b.getNumSamples(); ++i)
+            jump = std::max (jump, std::abs (b.getSample (c, i) - b.getSample (c, i - 1)));
+    return jump;
+}
+
+int countClicks (const juce::AudioBuffer<float>& b, float jumpThreshold)
+{
+    int clicks = 0;
+    for (int c = 0; c < b.getNumChannels(); ++c)
+    {
+        for (int i = 2; i < b.getNumSamples(); ++i)
+        {
+            const float d1 = b.getSample (c, i) - b.getSample (c, i - 1);
+            const float d0 = b.getSample (c, i - 1) - b.getSample (c, i - 2);
+            if (std::abs (d1) > jumpThreshold && std::abs (d1) > 6.0f * std::abs (d0) + 0.02f)
+                ++clicks;
+        }
+    }
+    return clicks;
 }
 
 void setParam (BFKAudioProcessor& proc, const juce::String& id, float denorm)
@@ -126,6 +163,7 @@ int main (int argc, char* argv[])
     expect (diff > 0.01f, "series and parallel routing differ");
 
     bfk::resetToDefaults (proc.apvts);
+    setParam (proc, bfk::ParameterIds::macro, 0.75f);
     setParam (proc, bfk::ParameterIds::eqOn, 1.0f);
     setParam (proc, "eq1k", 12.0f);
     setParam (proc, bfk::ParameterIds::limiterOn, 0.0f);
@@ -141,6 +179,7 @@ int main (int argc, char* argv[])
     expect (maxAbs (eqBuf) > before * 1.5f, "EQ boost raises 1 kHz level");
 
     bfk::resetToDefaults (proc.apvts);
+    setParam (proc, bfk::ParameterIds::macro, 0.75f);
     setParam (proc, bfk::ParameterIds::limiterOn, 1.0f);
     setParam (proc, bfk::ParameterIds::limiterCeiling, -6.0f);
     setParam (proc, bfk::ParameterIds::outputTrim, 12.0f);
@@ -292,6 +331,175 @@ int main (int argc, char* argv[])
 
         bfk::setUserPresetDirectoryOverride ({});
         tempDir.deleteRecursively();
+    }
+
+    {
+        constexpr double sr = 48000.0;
+        constexpr int block = 256;
+        constexpr int warmupBlocks = 24;
+        constexpr int measureBlocks = 24;
+        juce::AudioBuffer<float> dry (2, block), wet (2, block);
+
+        auto settleAndNull = [&] (const juce::String& label)
+        {
+            setParam (proc, bfk::ParameterIds::macro, 0.0f);
+            setParam (proc, bfk::ParameterIds::inputTrim, 0.0f);
+            setParam (proc, bfk::ParameterIds::outputTrim, 0.0f);
+
+            int samplePos = 0;
+            float maxDiffL = 0.0f, maxDiffR = 0.0f;
+            double sumIn = 0.0, sumOut = 0.0;
+            float peakIn = 0.0f, peakOut = 0.0f;
+            int counted = 0;
+            bool finite = true;
+            bool channelsIndependent = true;
+
+            for (int b = 0; b < warmupBlocks + measureBlocks; ++b)
+            {
+                fillIndependentStereo (dry, sr, samplePos);
+                wet.makeCopyOf (dry);
+                proc.processBlock (wet, midi);
+                finite = finite && bufferFinite (wet);
+                if (b >= warmupBlocks)
+                {
+                    for (int i = 0; i < block; ++i)
+                    {
+                        const float inL = dry.getSample (0, i);
+                        const float inR = dry.getSample (1, i);
+                        const float outL = wet.getSample (0, i);
+                        const float outR = wet.getSample (1, i);
+                        maxDiffL = std::max (maxDiffL, std::abs (outL - inL));
+                        maxDiffR = std::max (maxDiffR, std::abs (outR - inR));
+                        sumIn += 0.5 * (inL * inL + inR * inR);
+                        sumOut += 0.5 * (outL * outL + outR * outR);
+                        peakIn = std::max (peakIn, std::max (std::abs (inL), std::abs (inR)));
+                        peakOut = std::max (peakOut, std::max (std::abs (outL), std::abs (outR)));
+                        ++counted;
+                        // Independent L/R: a width/M-S leak would put 220 Hz energy on the right
+                        // or 330 Hz energy on the left.
+                        if (std::abs (outL - inL) > 1.0e-5f || std::abs (outR - inR) > 1.0e-5f)
+                            channelsIndependent = false;
+                    }
+                }
+                samplePos += block;
+            }
+
+            const float rmsIn = counted > 0 ? std::sqrt (static_cast<float> (sumIn / counted)) : 0.0f;
+            const float rmsOut = counted > 0 ? std::sqrt (static_cast<float> (sumOut / counted)) : 0.0f;
+            const float rmsDb = 20.0f * std::log10 (std::max (rmsOut, 1.0e-12f) / std::max (rmsIn, 1.0e-12f));
+            const float peakDb = 20.0f * std::log10 (std::max (peakOut, 1.0e-12f) / std::max (peakIn, 1.0e-12f));
+
+            expect (finite, label + " passthrough finite");
+            expect (maxDiffL < 1.0e-5f && maxDiffR < 1.0e-5f,
+                    label + " null L/R maxDiff L=" + juce::String (maxDiffL, 8) + " R=" + juce::String (maxDiffR, 8));
+            expect (channelsIndependent, label + " stereo channels remain independent");
+            expect (std::abs (rmsDb) < 0.1f, label + " RMS delta " + juce::String (rmsDb, 4) + " dB");
+            expect (std::abs (peakDb) < 0.1f, label + " peak delta " + juce::String (peakDb, 4) + " dB");
+        };
+
+        bfk::resetToDefaults (proc.apvts);
+        settleAndNull ("default Init state");
+
+        for (int i = 0; i < proc.getNumFactoryPresets(); ++i)
+        {
+            proc.loadFactoryPreset (i);
+            settleAndNull (juce::String ("preset ") + proc.getProgramName (i));
+        }
+
+        proc.loadFactoryPreset (1); // DJ Washout, includes stereo widener
+        setParam (proc, bfk::ParameterIds::macro, 0.65f);
+        for (int b = 0; b < 12; ++b)
+        {
+            fillIndependentStereo (wet, sr, b * block);
+            proc.processBlock (wet, midi);
+        }
+        settleAndNull ("return to macro 0 after DJ Washout sweep");
+    }
+
+    {
+        constexpr double sr = 48000.0;
+        constexpr int block = 256;
+        juce::AudioBuffer<float> buf (2, block);
+
+        auto renderBlocks = [&] (int count, int& samplePos)
+        {
+            float worstJump = 0.0f;
+            int clicks = 0;
+            bool finite = true;
+            float blockPeak = 0.0f;
+            for (int b = 0; b < count; ++b)
+            {
+                fillIndependentStereo (buf, sr, samplePos);
+                proc.processBlock (buf, midi);
+                samplePos += block;
+                finite = finite && bufferFinite (buf);
+                worstJump = std::max (worstJump, maxAdjacentJump (buf));
+                clicks += countClicks (buf, 0.45f);
+                blockPeak = std::max (blockPeak, maxAbs (buf));
+            }
+            return std::tuple<bool, float, int, float> { finite, worstJump, clicks, blockPeak };
+        };
+
+        for (int i = 0; i < proc.getNumFactoryPresets(); ++i)
+        {
+            proc.loadFactoryPreset (i);
+            int samplePos = 0;
+            auto steady = renderBlocks (16, samplePos);
+            expect (std::get<0> (steady), juce::String ("steady finite: ") + proc.getProgramName (i));
+            expect (std::get<3> (steady) < 1.6f, juce::String ("steady peak bounded: ") + proc.getProgramName (i));
+            expect (std::get<2> (steady) == 0, juce::String ("steady no clicks: ") + proc.getProgramName (i)
+                    + " clicks=" + juce::String (std::get<2> (steady))
+                    + " jump=" + juce::String (std::get<1> (steady), 4));
+
+            float sweepJump = 0.0f;
+            int sweepClicks = 0;
+            bool sweepFinite = true;
+            float sweepPeak = 0.0f;
+            for (int step = 0; step <= 20; ++step)
+            {
+                setParam (proc, bfk::ParameterIds::macro, static_cast<float> (step) / 20.0f);
+                auto chunk = renderBlocks (2, samplePos);
+                sweepFinite = sweepFinite && std::get<0> (chunk);
+                sweepJump = std::max (sweepJump, std::get<1> (chunk));
+                sweepClicks += std::get<2> (chunk);
+                sweepPeak = std::max (sweepPeak, std::get<3> (chunk));
+            }
+            for (int step = 20; step >= 0; --step)
+            {
+                setParam (proc, bfk::ParameterIds::macro, static_cast<float> (step) / 20.0f);
+                auto chunk = renderBlocks (2, samplePos);
+                sweepFinite = sweepFinite && std::get<0> (chunk);
+                sweepJump = std::max (sweepJump, std::get<1> (chunk));
+                sweepClicks += std::get<2> (chunk);
+                sweepPeak = std::max (sweepPeak, std::get<3> (chunk));
+            }
+            expect (sweepFinite, juce::String ("sweep finite: ") + proc.getProgramName (i));
+            expect (sweepPeak < 1.8f, juce::String ("sweep peak bounded: ") + proc.getProgramName (i));
+            expect (sweepClicks == 0, juce::String ("sweep no clicks: ") + proc.getProgramName (i)
+                    + " clicks=" + juce::String (sweepClicks)
+                    + " jump=" + juce::String (sweepJump, 4));
+        }
+
+        int samplePos = 0;
+        proc.loadFactoryPreset (0);
+        renderBlocks (8, samplePos);
+        int changeClicks = 0;
+        bool changeFinite = true;
+        float changePeak = 0.0f;
+        float changeJump = 0.0f;
+        for (int i = 0; i < proc.getNumFactoryPresets(); ++i)
+        {
+            proc.setCurrentProgram (i);
+            auto chunk = renderBlocks (4, samplePos);
+            changeFinite = changeFinite && std::get<0> (chunk);
+            changeClicks += std::get<2> (chunk);
+            changePeak = std::max (changePeak, std::get<3> (chunk));
+            changeJump = std::max (changeJump, std::get<1> (chunk));
+        }
+        expect (changeFinite, "preset changes finite");
+        expect (changePeak < 1.8f, "preset changes peak bounded");
+        expect (changeClicks == 0, juce::String ("preset changes no clicks clicks=") + juce::String (changeClicks)
+                + " jump=" + juce::String (changeJump, 4));
     }
 
     juce::MemoryBlock state;

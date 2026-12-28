@@ -42,6 +42,8 @@ The unit-test binary also writes an offscreen editor snapshot to `build/bfk-3000
 4. Output trim and stereo output VU
 5. Lookahead brickwall limiter with ceiling and gain-reduction meter
 
+When the **BFK-3000 Macro** knob is at 0%, the plugin is a transparent dry passthrough: unity gain, no EQ, no limiter, and untouched stereo width, phase, and L/R channel separation. Moving the knob off 0% and back to 0% crossfades smoothly.
+
 ## Factory presets
 
 The original factory bank is Init, DJ Washout, Dub Space Throw, Industrial Crush, Lo-Fi Tape Melt, Riser To Drop, Stereo Collapse & Bloom, Glitch Breakdown, Sci-Fi Frequency Warp, Shimmer Cathedral, Acid Filter Sweep, and Parallel Chaos.

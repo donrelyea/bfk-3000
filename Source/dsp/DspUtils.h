@@ -172,15 +172,15 @@ struct LadderFilter
     void set (float hz, float reso) noexcept
     {
         cutoff = std::clamp (hz, 20.0f, sampleRate * 0.42f);
-        resonance = std::clamp (reso, 0.0f, 0.95f);
+        resonance = std::clamp (reso, 0.0f, 0.88f);
     }
 
     float processLP (float x) noexcept
     {
-        const float f = 2.0f * std::sin (3.14159265358979323846f * cutoff / sampleRate);
-        const float k = 4.0f * resonance;
-        x = x - k * z[3];
-        z[0] = flushDenormal (z[0] + f * (fastTanh (x) - fastTanh (z[0])));
+        const float f = std::min (1.15f, 2.0f * std::sin (3.14159265358979323846f * cutoff / sampleRate));
+        const float k = 3.6f * resonance;
+        x = fastTanh (x - k * z[3]);
+        z[0] = flushDenormal (z[0] + f * (x - fastTanh (z[0])));
         z[1] = flushDenormal (z[1] + f * (fastTanh (z[0]) - fastTanh (z[1])));
         z[2] = flushDenormal (z[2] + f * (fastTanh (z[1]) - fastTanh (z[2])));
         z[3] = flushDenormal (z[3] + f * (fastTanh (z[2]) - fastTanh (z[3])));
