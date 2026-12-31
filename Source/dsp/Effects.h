@@ -97,5 +97,13 @@ private:
     int stutterPos = 0;
     bool stuttering = false;
     float lastAmount = 0.0f;
+    float delaySmooth = 0.0f;
+    float grainDelaySmooth = 0.0f;
+    float grainJitter = 0.0f;
+    float haasSmooth = 0.0f;
+    float crushAmtSmooth = 0.0f;
+    float stutterFade = 0.0f;
+    int lastFxType = 0;
+    float typeFade = 1.0f;
 };
 } // namespace bfk

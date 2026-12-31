@@ -75,6 +75,9 @@ private:
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> macroSmooth;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> routingFade;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> ceilingGain;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> wetMix;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> topologyFade;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> parallelNorm;
 
     std::array<Biquad, kNumEqBands> eqL, eqR;
     std::array<float, kNumEqBands> lastEqDb {};
@@ -89,5 +92,9 @@ private:
     float outRmsL = 0, outRmsR = 0, outPeakL = 0, outPeakR = 0;
     int inHoldL = 0, inHoldR = 0, outHoldL = 0, outHoldR = 0;
     int lastRouting = 0;
+    std::array<int, kNumBanks> lastBankType {};
+    std::array<bool, kNumBanks> lastBankOn {};
+    bool topologyPrimed = false;
+    juce::AudioBuffer<float> dryOut;
 };
 } // namespace bfk

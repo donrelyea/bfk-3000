@@ -13,6 +13,7 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
         bank.prepare (sr, maxBlock);
 
     dryCopy.setSize (2, maxBlock, false, false, true);
+    dryOut.setSize (2, maxBlock, false, false, true);
     parallelSum.setSize (2, maxBlock, false, false, true);
     bankScratch.setSize (2, maxBlock, false, false, true);
     seriesOut.setSize (2, maxBlock, false, false, true);
@@ -24,11 +25,17 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
     macroSmooth.reset (sr, 0.03);
     routingFade.reset (sr, 0.02);
     ceilingGain.reset (sr, 0.02);
+    wetMix.reset (sr, 0.02);
+    topologyFade.reset (sr, 0.018);
+    parallelNorm.reset (sr, 0.02);
     inputGain.setCurrentAndTargetValue (1.0f);
     outputGain.setCurrentAndTargetValue (1.0f);
     macroSmooth.setCurrentAndTargetValue (0.0f);
     routingFade.setCurrentAndTargetValue (0.0f);
     ceilingGain.setCurrentAndTargetValue (dbToGain (-0.3f));
+    wetMix.setCurrentAndTargetValue (0.0f);
+    topologyFade.setCurrentAndTargetValue (1.0f);
+    parallelNorm.setCurrentAndTargetValue (1.0f);
 
     lookL.prepare (lookahead + 8);
     lookR.prepare (lookahead + 8);
@@ -49,6 +56,7 @@ void Engine::reset()
     lookR.reset();
     limEnv = 1.0f;
     dryCopy.clear();
+    dryOut.clear();
     parallelSum.clear();
     previousOut.clear();
     inRmsL = inRmsR = inPeakL = inPeakR = 0.0f;
@@ -56,6 +64,8 @@ void Engine::reset()
     inputMeter.clip.store (false);
     outputMeter.clip.store (false);
     gainReductionDb.store (0.0f);
+    topologyPrimed = false;
+    lastEqOn = false;
 }
 
 void Engine::updateMeters (MeterState& meter, const juce::AudioBuffer<float>& buffer,
@@ -158,15 +168,27 @@ void Engine::processBanksParallel (juce::AudioBuffer<float>& buffer, const Engin
     if (active == 0)
         return;
 
-    const float norm = 1.0f / static_cast<float> (active);
+    parallelNorm.setTargetValue (1.0f / static_cast<float> (active));
     for (int c = 0; c < buffer.getNumChannels(); ++c)
         buffer.copyFrom (c, 0, parallelSum, std::min (c, 1), 0, n);
-    buffer.applyGain (norm);
+    for (int i = 0; i < n; ++i)
+    {
+        const float norm = parallelNorm.getNextValue();
+        for (int c = 0; c < buffer.getNumChannels(); ++c)
+            buffer.getWritePointer (c)[i] *= norm;
+    }
 }
 
 void Engine::processEq (juce::AudioBuffer<float>& buffer, const EngineParams& params)
 {
     if (! params.eqOn)
+        return;
+
+    bool anyBand = false;
+    for (int i = 0; i < kNumEqBands; ++i)
+        if (std::abs (params.eqDb[static_cast<size_t> (i)]) > 0.001f)
+            anyBand = true;
+    if (! anyBand)
         return;
 
     bool changed = params.eqOn != lastEqOn;
@@ -237,14 +259,17 @@ void Engine::processLimiter (juce::AudioBuffer<float>& buffer, const EngineParam
         else
             limEnv = needed + release * (limEnv - needed);
 
-        l[i] = delayedL * limEnv;
-        if (r != l) r[i] = delayedR * limEnv;
+        float outL = delayedL * limEnv;
+        float outR = delayedR * limEnv;
         maxGr = std::min (maxGr, limEnv);
 
-        if (std::abs (l[i]) > ceiling)
-            l[i] = std::copysign (ceiling, l[i]);
-        if (r != l && std::abs (r[i]) > ceiling)
-            r[i] = std::copysign (ceiling, r[i]);
+        if (std::abs (outL) > ceiling)
+            outL = std::copysign (ceiling, outL);
+        if (std::abs (outR) > ceiling)
+            outR = std::copysign (ceiling, outR);
+
+        l[i] = outL;
+        if (r != l) r[i] = outR;
     }
 
     gainReductionDb.store (gainToDb (maxGr));
@@ -265,20 +290,103 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& para
     outputGain.setTargetValue (dbToGain (params.outputTrimDb));
     macroSmooth.setTargetValue (clamp01 (params.macro));
     routingFade.setTargetValue (params.routing == 1 ? 1.0f : 0.0f);
+    wetMix.setTargetValue (params.macro > 1.0e-6f ? 1.0f : 0.0f);
 
-    for (int i = 0; i < n; ++i)
+    bool topologyChanged = false;
+    if (topologyPrimed)
     {
-        const float g = inputGain.getNextValue();
-        for (int c = 0; c < buffer.getNumChannels(); ++c)
-            buffer.getWritePointer (c)[i] *= g;
+        if (params.routing != lastRouting)
+            topologyChanged = true;
+        for (int b = 0; b < kNumBanks; ++b)
+        {
+            if (params.banks[static_cast<size_t> (b)].type != lastBankType[static_cast<size_t> (b)]
+                || params.banks[static_cast<size_t> (b)].on != lastBankOn[static_cast<size_t> (b)])
+                topologyChanged = true;
+        }
+    }
+    if (topologyChanged)
+        topologyFade.setCurrentAndTargetValue (0.0f);
+    topologyFade.setTargetValue (1.0f);
+
+    const bool inputUnity = std::abs (params.inputTrimDb) < 1.0e-6f
+                            && ! inputGain.isSmoothing()
+                            && std::abs (inputGain.getCurrentValue() - 1.0f) < 1.0e-7f;
+    if (! inputUnity)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = inputGain.getNextValue();
+            for (int c = 0; c < buffer.getNumChannels(); ++c)
+                buffer.getWritePointer (c)[i] *= g;
+        }
+    }
+    else
+    {
+        inputGain.setCurrentAndTargetValue (1.0f);
     }
 
     updateMeters (inputMeter, buffer, inRmsL, inRmsR, inPeakL, inPeakR, inHoldL, inHoldR);
 
     dryCopy.makeCopyOf (buffer, true);
+    dryOut.makeCopyOf (buffer, true);
+
+    const bool fullyDry = params.macro <= 1.0e-6f
+                          && ! wetMix.isSmoothing()
+                          && wetMix.getCurrentValue() <= 1.0e-6f
+                          && ! topologyFade.isSmoothing()
+                          && topologyFade.getCurrentValue() >= 0.999f;
+
+    auto applyOutputTrim = [&] (juce::AudioBuffer<float>& dest)
+    {
+        const bool outputUnity = std::abs (params.outputTrimDb) < 1.0e-6f
+                                 && ! outputGain.isSmoothing()
+                                 && std::abs (outputGain.getCurrentValue() - 1.0f) < 1.0e-7f;
+        if (outputUnity)
+        {
+            outputGain.setCurrentAndTargetValue (1.0f);
+            return;
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = outputGain.getNextValue();
+            for (int c = 0; c < dest.getNumChannels(); ++c)
+                dest.getWritePointer (c)[i] *= g;
+        }
+    };
+
+    if (fullyDry)
+    {
+        applyOutputTrim (dryOut);
+        for (int c = 0; c < buffer.getNumChannels(); ++c)
+            buffer.copyFrom (c, 0, dryOut, std::min (c, dryOut.getNumChannels() - 1), 0, n);
+
+        // Keep wet DSP warm so leaving macro 0 does not start from empty delay lines.
+        const float macroNow = macroSmooth.getCurrentValue();
+        for (int i = 0; i < n; ++i)
+            macroSmooth.getNextValue();
+        juce::ignoreUnused (macroNow);
+        seriesOut.makeCopyOf (dryCopy, true);
+        processBanksSeries (seriesOut, params, 0.0f);
+        for (int i = 0; i < n; ++i)
+        {
+            wetMix.getNextValue();
+            routingFade.getNextValue();
+            topologyFade.getNextValue();
+        }
+
+        updateMeters (outputMeter, buffer, outRmsL, outRmsR, outPeakL, outPeakR, outHoldL, outHoldR);
+        previousOut.makeCopyOf (buffer, true);
+        lastRouting = params.routing;
+        for (int b = 0; b < kNumBanks; ++b)
+        {
+            lastBankType[static_cast<size_t> (b)] = params.banks[static_cast<size_t> (b)].type;
+            lastBankOn[static_cast<size_t> (b)] = params.banks[static_cast<size_t> (b)].on;
+        }
+        topologyPrimed = true;
+        return;
+    }
 
     const float macroNow = macroSmooth.getCurrentValue();
-    // Advance smoother across the block after capturing a representative value.
     for (int i = 0; i < n; ++i)
         macroSmooth.getNextValue();
     const float macroEnd = macroSmooth.getCurrentValue();
@@ -312,18 +420,55 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& para
         processBanksSeries (buffer, params, macro);
         routingFade.setCurrentAndTargetValue (0.0f);
     }
-    lastRouting = params.routing;
 
     processEq (buffer, params);
 
-    for (int i = 0; i < n; ++i)
+    const bool outputUnity = std::abs (params.outputTrimDb) < 1.0e-6f
+                             && ! outputGain.isSmoothing()
+                             && std::abs (outputGain.getCurrentValue() - 1.0f) < 1.0e-7f;
+    if (outputUnity)
     {
-        const float g = outputGain.getNextValue();
-        for (int c = 0; c < buffer.getNumChannels(); ++c)
-            buffer.getWritePointer (c)[i] *= g;
+        outputGain.setCurrentAndTargetValue (1.0f);
+        dryOut.makeCopyOf (dryCopy, true);
+    }
+    else
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = outputGain.getNextValue();
+            for (int c = 0; c < buffer.getNumChannels(); ++c)
+                buffer.getWritePointer (c)[i] *= g;
+            for (int c = 0; c < dryOut.getNumChannels(); ++c)
+                dryOut.getWritePointer (c)[i] *= g;
+        }
     }
 
     processLimiter (buffer, params);
+
+    float lastL = previousOut.getNumSamples() > 0 ? previousOut.getSample (0, std::max (0, previousOut.getNumSamples() - 1)) : 0.0f;
+    float lastR = previousOut.getNumSamples() > 0 ? previousOut.getSample (std::min (1, previousOut.getNumChannels() - 1), std::max (0, previousOut.getNumSamples() - 1)) : lastL;
+
+    for (int i = 0; i < n; ++i)
+    {
+        const float wet = wetMix.getNextValue();
+        const float topo = topologyFade.getNextValue();
+        for (int c = 0; c < buffer.getNumChannels(); ++c)
+        {
+            const int src = std::min (c, 1);
+            const float dry = dryOut.getSample (src, i);
+            const float wetSample = buffer.getSample (c, i);
+            float mixed = dry * (1.0f - wet) + wetSample * wet;
+            if (topo < 0.999f)
+            {
+                const float held = (c == 0 ? lastL : lastR);
+                mixed = held * (1.0f - topo) + mixed * topo;
+            }
+            buffer.getWritePointer (c)[i] = mixed;
+        }
+        lastL = buffer.getSample (0, i);
+        lastR = buffer.getNumChannels() > 1 ? buffer.getSample (1, i) : lastL;
+    }
+
     updateMeters (outputMeter, buffer, outRmsL, outRmsR, outPeakL, outPeakR, outHoldL, outHoldR);
 
     for (int c = 0; c < buffer.getNumChannels(); ++c)
@@ -335,5 +480,14 @@ void Engine::process (juce::AudioBuffer<float>& buffer, const EngineParams& para
                 x[i] = 0.0f;
         }
     }
+
+    previousOut.makeCopyOf (buffer, true);
+    lastRouting = params.routing;
+    for (int b = 0; b < kNumBanks; ++b)
+    {
+        lastBankType[static_cast<size_t> (b)] = params.banks[static_cast<size_t> (b)].type;
+        lastBankOn[static_cast<size_t> (b)] = params.banks[static_cast<size_t> (b)].on;
+    }
+    topologyPrimed = true;
 }
 } // namespace bfk
